@@ -13,6 +13,9 @@ from datetime import datetime
 from urllib.parse import parse_qs, unquote, urlparse
 
 from naver_shopping.refs import BRAND, SMARTSTORE, catalog_link, product_link, store_link
+from scraper_utils.values import (
+    as_dict as _dict, as_list as _list, bool_or_none as _bool, num as _float, to_int as _int,
+)
 
 MASK = "********"
 CURRENCY = "KRW"
@@ -50,29 +53,11 @@ def _rich_text(value):
     return value or None
 
 
-def _int(value):
-    try:
-        return int(value) if value not in (None, "") else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _float(value):
-    try:
-        return float(value) if value not in (None, "") else None
-    except (TypeError, ValueError):
-        return None
-
-
 def _price(value):
     """A KRW amount; 0 means "none" on every surface (a catalog card's
     salePrice, a missing discount)."""
     value = _int(value)
     return value if value else None
-
-
-def _bool(value):
-    return value if isinstance(value, bool) else None
 
 
 def _date(value):
@@ -99,14 +84,6 @@ def _datetime(value):
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone(tz=__import__("datetime").timezone.utc).replace(tzinfo=None)
     return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _list(value):
-    return value if isinstance(value, list) else []
-
-
-def _dict(value):
-    return value if isinstance(value, dict) else {}
 
 
 # ---- page state ----------------------------------------------------------------------

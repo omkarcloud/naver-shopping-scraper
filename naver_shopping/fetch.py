@@ -45,6 +45,7 @@ Failure taxonomy (scraper_errors, mapped to HTTP by route_glue):
   NaverNotFound        unknown product / store / catalog          — never retried
 """
 import json
+import fastjson
 import os
 import random
 import string
@@ -60,6 +61,7 @@ import config
 import egress
 from scraper_errors import BadRequest, Blocked, NotFound, UpstreamError
 from naver_shopping.refs import BRAND, DATALAB, SEARCH_PORTAL, SMARTSTORE
+from scraper_utils import retry, sessions
 
 IMPERSONATE = "chrome"
 PAGE_TIMEOUT = 30
@@ -147,28 +149,13 @@ def nnb_cookie():
 
 
 def _drop_session():
-    sess = getattr(_local, "session", None)
-    _local.session = None
-    if sess is not None:
-        try:
-            sess.close()
-        except Exception:
-            pass
+    sessions.drop(_local)
 
 
 def _retrying(fn):
     """Run fn() under the shared retry policy (NaverUpstreamError only;
     NotFound / BadRequest surface immediately)."""
-    last = None
-    for attempt in range(1, config.MAX_RETRIES + 1):
-        try:
-            return fn()
-        except NaverUpstreamError as e:
-            last = e
-            _drop_session()
-            if attempt < config.MAX_RETRIES:
-                time.sleep(config.RETRY_BACKOFF * attempt)
-    raise last
+    return retry.run(fn, config, NaverUpstreamError, lambda e: _drop_session())
 
 
 def _looks_blocked(text):
@@ -234,7 +221,7 @@ def _portal_json(path, params, label):
             raise NaverUpstreamError(f"request failed: {type(e).__name__}: {e}")
         text = _classify(resp, label)
         try:
-            payload = json.loads(text)
+            payload = fastjson.loads(text)
         except ValueError:
             raise NaverBlocked(f"non-JSON answer on {label}: {text[:120]!r}")
         if not isinstance(payload, dict) or "data" not in payload:
@@ -307,7 +294,7 @@ def fetch_datalab(action, form):
             raise NaverBadRequest(f"DataLab rejected the parameters of {label}")
         text = _classify(resp, label)
         try:
-            return json.loads(text)
+            return fastjson.loads(text)
         except ValueError:
             raise NaverBlocked(f"non-JSON answer on {label}: {text[:120]!r}")
     return _retrying(once)
@@ -319,7 +306,7 @@ def fetch_datalab(action, form):
 # refusal (captcha / login / 429 inside the page) rotates the exit.
 
 _EXITS = browser_client.ExitPool(BOX_SITE, config.naver_shopping_browser_proxy,
-                                 size=lambda: config.NAVER_SHOPPING_BROWSER_SLOTS)
+                                 size=lambda: config.NAVER_SHOPPING_BROWSER_SLOTS, burst=True)
 
 BOX_RETRY_STATUSES = (500, 502, 503, 504)
 
@@ -354,7 +341,7 @@ def _box_answer(res, label):
     if status in BOX_RETRY_STATUSES or status == 0:
         raise NaverUpstreamError(f"HTTP {status} inside the box browser on {label}")
     try:
-        return json.loads(body)
+        return fastjson.loads(body)
     except ValueError:
         raise NaverUpstreamError(f"non-JSON answer inside the box browser on {label}: {body[:120]!r}")
 
